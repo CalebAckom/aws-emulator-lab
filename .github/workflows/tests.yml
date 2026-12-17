@@ -14,10 +14,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
@@ -29,51 +29,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/aws-emulator"
           chmod 777 "$RUNNER_TEMP/aws-emulator"
 
-
-      - name: Wait for emulator credentials
-        run: |
-          READY=false
-
-          for i in $(seq 1 30); do
-            if docker exec aws-emulator \
-              test -f /home/emulator/.aws/emulator/9297/ca.pem; then
-              READY=true
-              break
-            fi
-
-            sleep 1
-          done
-
-          if [ "$READY" != "true" ]; then
-            echo "Emulator credentials were not generated."
-            docker logs aws-emulator
-            exit 1
-          fi
-
-      - name: Make emulator credentials readable to runner
-        run: |
-          docker exec --user 0 aws-emulator \
-            chmod 755 /home/emulator/.aws/emulator/9297
-
-          docker exec --user 0 aws-emulator \
-            chmod 644 \
-            /home/emulator/.aws/emulator/9297/ca.pem \
-            /home/emulator/.aws/emulator/9297/config \
-            /home/emulator/.aws/emulator/9297/emulator_credentials
-      
-
-      - name: Make emulator credentials readable to runner
-        run: |
-          docker exec --user 0 aws-emulator \
-            chmod 755 /home/emulator/.aws/emulator/9297
-
-          docker exec --user 0 aws-emulator \
-            chmod 644 \
-            /home/emulator/.aws/emulator/9297/ca.pem \
-            /home/emulator/.aws/emulator/9297/config \
-            /home/emulator/.aws/emulator/9297/emulator_credentials
-
-
       - name: Start and verify AWS Emulator
         run: |
           docker run --detach \
@@ -83,6 +38,8 @@ jobs:
             -p 127.0.0.1:9297:9297 \
             --mount "type=bind,source=$RUNNER_TEMP/aws-emulator,target=/home/emulator/.aws/emulator" \
             aws-emulator -p 9297
+
+          echo "Waiting for emulator credentials..."
 
           READY=false
 
@@ -113,8 +70,6 @@ jobs:
 
           if [ "$READY" != "true" ]; then
             echo "Emulator credentials were not generated."
-            docker exec aws-emulator \
-              ls -laR /home/emulator/.aws/emulator || true
             docker logs aws-emulator || true
             exit 1
           fi
@@ -130,15 +85,25 @@ jobs:
             /home/emulator/.aws/emulator/9297/config \
             /home/emulator/.aws/emulator/9297/emulator_credentials
 
-          echo "Checking emulator health..."
+          echo "Waiting for HTTPS health check..."
 
           CERT="$RUNNER_TEMP/aws-emulator/9297/ca.pem"
+          HEALTHY=false
 
-          if ! curl --silent --show-error --fail \
-            --cacert "$CERT" \
-            https://127.0.0.1:9297/__admin/health; then
-            echo "Health check failed."
-            docker logs aws-emulator
+          for i in $(seq 1 30); do
+            if curl --silent --show-error --fail \
+              --cacert "$CERT" \
+              https://127.0.0.1:9297/__admin/health; then
+              HEALTHY=true
+              break
+            fi
+
+            sleep 1
+          done
+
+          if [ "$HEALTHY" != "true" ]; then
+            echo "AWS Emulator health check failed."
+            docker logs aws-emulator || true
             exit 1
           fi
 
@@ -163,7 +128,7 @@ jobs:
 
       - name: Show emulator logs on failure
         if: failure()
-        run: docker logs aws-emulator
+        run: docker logs aws-emulator || true
 
       - name: Stop AWS Emulator
         if: always()
