@@ -44,22 +44,59 @@ jobs:
           CERT="$RUNNER_TEMP/aws-emulator/9297/ca.pem"
           READY=false
 
+          echo "Waiting for AWS Emulator..."
+
           for i in $(seq 1 60); do
-            if [ -f "$CERT" ] && \
-              curl --silent --show-error --fail \
-              --cacert "$CERT" \
-              https://127.0.0.1:9297/__admin/health; then
-              READY=true
-              break
+            echo "Attempt $i"
+
+            if [ -f "$CERT" ]; then
+              echo "CA certificate exists."
+              if curl --silent --show-error --fail \
+                --cacert "$CERT" \
+                https://127.0.0.1:9297/__admin/health; then
+                READY=true
+                break
+              fi
+            else
+              echo "CA certificate not found yet."
             fi
+
             sleep 1
           done
 
           if [ "$READY" != "true" ]; then
-            echo "AWS Emulator did not become healthy."
-            docker logs aws-emulator
+            echo ""
+            echo "===== HOST CERTIFICATE DIRECTORY ====="
+            ls -laR "$RUNNER_TEMP/aws-emulator" || true
+
+            echo ""
+            echo "===== DOCKER CONTAINER STATUS ====="
+            docker inspect aws-emulator \
+              --format '{{json .State}}' || true
+
+            echo ""
+            echo "===== DOCKER PORT MAPPING ====="
+            docker port aws-emulator || true
+
+            echo ""
+            echo "===== CONTAINER FILES ====="
+            docker exec aws-emulator \
+              ls -laR /home/emulator/.aws/emulator || true
+
+            echo ""
+            echo "===== HTTPS CONNECTIVITY (DIAGNOSTIC ONLY) ====="
+            curl -vk --max-time 5 \
+              https://127.0.0.1:9297/__admin/health || true
+
+            echo ""
+            echo "===== EMULATOR LOGS ====="
+            docker logs aws-emulator || true
+
             exit 1
           fi
+
+          echo ""
+          echo "AWS Emulator is healthy."
 
       - name: Configure AWS Emulator environment
         run: |
