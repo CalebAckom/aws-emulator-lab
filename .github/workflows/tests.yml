@@ -39,6 +39,17 @@ jobs:
             --mount "type=bind,source=$RUNNER_TEMP/aws-emulator,target=/home/emulator/.aws/emulator" \
             aws-emulator -p 9297
 
+      - name: Make emulator credentials readable to runner
+        run: |
+          docker exec --user 0 aws-emulator \
+            chmod 755 /home/emulator/.aws/emulator/9297
+
+          docker exec --user 0 aws-emulator \
+            chmod 644 \
+            /home/emulator/.aws/emulator/9297/ca.pem \
+            /home/emulator/.aws/emulator/9297/config \
+            /home/emulator/.aws/emulator/9297/emulator_credentials
+
       - name: Wait for AWS Emulator
         run: |
           CERT="$RUNNER_TEMP/aws-emulator/9297/ca.pem"
