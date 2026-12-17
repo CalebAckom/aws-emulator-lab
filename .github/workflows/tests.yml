@@ -1,0 +1,86 @@
+
+name: AWS Emulator Integration Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Build AWS Emulator image
+        run: docker build -t aws-emulator .
+
+      - name: Prepare emulator directory
+        run: |
+          mkdir -p "$RUNNER_TEMP/aws-emulator"
+          chmod 777 "$RUNNER_TEMP/aws-emulator"
+
+      - name: Start AWS Emulator
+        run: |
+          docker run --detach \
+            --name aws-emulator \
+            --memory=2g \
+            --memory-swap=2g \
+            -p 127.0.0.1:9297:9297 \
+            --mount "type=bind,source=$RUNNER_TEMP/aws-emulator,target=/home/emulator/.aws/emulator" \
+            aws-emulator -p 9297
+
+      - name: Wait for AWS Emulator
+        run: |
+          CERT="$RUNNER_TEMP/aws-emulator/9297/ca.pem"
+          READY=false
+
+          for i in $(seq 1 60); do
+            if [ -f "$CERT" ] && \
+              curl --silent --show-error --fail \
+              --cacert "$CERT" \
+              https://127.0.0.1:9297/__admin/health; then
+              READY=true
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$READY" != "true" ]; then
+            echo "AWS Emulator did not become healthy."
+            docker logs aws-emulator
+            exit 1
+          fi
+
+      - name: Configure AWS Emulator environment
+        run: |
+          echo "AWS_ENDPOINT_URL=https://127.0.0.1:9297" >> "$GITHUB_ENV"
+          echo "AWS_SHARED_CREDENTIALS_FILE=$RUNNER_TEMP/aws-emulator/9297/emulator_credentials" >> "$GITHUB_ENV"
+          echo "AWS_CONFIG_FILE=$RUNNER_TEMP/aws-emulator/9297/config" >> "$GITHUB_ENV"
+          echo "AWS_CA_BUNDLE=$RUNNER_TEMP/aws-emulator/9297/ca.pem" >> "$GITHUB_ENV"
+          echo "AWS_EC2_METADATA_DISABLED=true" >> "$GITHUB_ENV"
+          echo "AWS_REGION=us-east-1" >> "$GITHUB_ENV"
+          echo "AWS_DEFAULT_REGION=us-east-1" >> "$GITHUB_ENV"
+
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run integration tests
+        run: python -m pytest -v
+
+      - name: Show emulator logs on failure
+        if: failure()
+        run: docker logs aws-emulator
+
+      - name: Stop AWS Emulator
+        if: always()
+        run: docker rm -f aws-emulator || true
